@@ -885,4 +885,35 @@ public sealed class GateExecutionClientTests
         OrderRejected rejected = await rig.Sink.NextOrderEventAsync<OrderRejected>();
         Assert.Equal("not enough balance", rejected.Reason);
     }
+
+    [Fact]
+    public async Task Futures_fills_chunk_30d_and_omit_open_start()
+    {
+        await using Rig rig = await new Rig(GateProductType.Futures).ConnectAsync();
+        const string path = "/api/v4/futures/usdt/my_trades_timerange";
+        const long now = 1_700_000_000L, day = 86_400L;
+        (string Id, long Ts)[] items = [("f1", now - (40L * day)), ("f2", now - (5L * day))];
+        int n = 0;
+        static long Q(RecordedRequest r, string k) => long.Parse(r.Query(k)!, System.Globalization.CultureInfo.InvariantCulture);
+        static string Row(string id, long ts) => $$"""{"contract":"BTC_USDT","order_id":"1","trade_id":"{{id}}","size":1,"price":"1","fee":"0","role":"taker","create_time":{{ts}}}""";
+        Task<IReadOnlyList<FillReport>> Fills(long? a, long b) => rig.Client.GenerateFillReportsAsync(rig.Traded.Id, null, a is { } s ? UnixNanos.FromSeconds(s) : null, UnixNanos.FromSeconds(b), CancellationToken.None);
+        rig.Routes.On("GET", path, r =>
+        {
+            long to = Q(r, "to");
+            if (r.Query("from") is null) { return StubResponse.Json("[" + Row("o1", items[1].Ts) + "]"); }
+            long from = Q(r, "from");
+            if (to < from || to - from >= 30L * day) { return StubResponse.Error(400, "{}"); }
+            n++;
+            return StubResponse.Json("[" + string.Join(",", items.Where(x => (x.Ts >= from && x.Ts <= to) || (n == 2 && x.Id == "f1")).Select(x => Row(x.Id, x.Ts))) + "]");
+        });
+        Assert.Empty(await Fills(now + 10, now));
+        Assert.Empty(rig.Server.RequestsTo(path));
+        Assert.Equal("o1", Assert.Single(await Fills(null, now)).TradeId.Value);
+        Assert.Null(Assert.Single(rig.Server.RequestsTo(path)).Query("from"));
+        var ranged = await Fills(now - (45L * day), now);
+        var reqs = rig.Server.RequestsTo(path).Skip(1).ToList();
+        Assert.Equal(2, reqs.Count);
+        Assert.All(reqs, r => Assert.InRange(Q(r, "to") - Q(r, "from"), 0, (30L * day) - 1));
+        Assert.Equal(["f1", "f2"], ranged.Select(f => f.TradeId.Value));
+    }
 }

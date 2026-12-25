@@ -807,17 +807,23 @@ public class GateFuturesExecutionClient : ExecutionClientBase
         }
 
         List<FillReport> fills = new();
+        if (start is { } s0 && end is { } e0 && s0 > e0) { return []; }
+        HashSet<(MarketKey, string, string)> seen = [];
         bool timed = Product == GateProductType.Futures && (start.HasValue || end.HasValue);
-        if (timed)
-        {
-            query["from"] = ((start?.Value ?? 0L) / UnixNanos.NanosPerSecond).ToString(CultureInfo.InvariantCulture);
-            query["to"] = ((end ?? Clock.Timestamp).Value / UnixNanos.NanosPerSecond).ToString(CultureInfo.InvariantCulture);
-            // The time-range endpoint does not accept a per-order filter.
-            query.Remove("order");
-        }
-
         string path = Prefix + (timed ? "/my_trades_timerange" : "/my_trades");
-        await foreach (JsonElement t in _http.PagesAsync(path, query, ct).ConfigureAwait(false))
+        if (timed) { query.Remove("order"); }
+        long? cursor = timed ? start?.Value / UnixNanos.NanosPerSecond : null;
+        long last = (end ?? Clock.Timestamp).Value / UnixNanos.NanosPerSecond;
+        while (cursor is null || cursor <= last)
+        {
+            long through = last;
+            if (timed)
+            {
+                if (cursor is { } first) { through = Math.Min(last, first + (30 * 86400) - 1); query["from"] = first.ToString(CultureInfo.InvariantCulture); }
+                else { query.Remove("from"); }
+                query["to"] = through.ToString(CultureInfo.InvariantCulture);
+            }
+            await foreach (JsonElement t in _http.PagesAsync(path, query, ct).ConfigureAwait(false))
         {
             if (Find(GateFuturesVenue.ToMarketKey(t.Str("contract"))) is not { } instrument
                 || (marketKey is { } requested && requested != instrument.Id)
@@ -832,6 +838,7 @@ public class GateFuturesExecutionClient : ExecutionClientBase
                 continue;
             }
 
+            if (!seen.Add((instrument.Id, t.Str("order_id"), t.Has("trade_id") ? t.Str("trade_id") : t.Str("id")))) { continue; }
             decimal contracts = t.Dec("size");
             fills.Add(new FillReport(
                 AccountId,
@@ -847,8 +854,10 @@ public class GateFuturesExecutionClient : ExecutionClientBase
                 Clock.Timestamp,
                 Guid.NewGuid(),
                 GateVenue.FromOrderText(t.Str("text"))));
+            }
+            if (cursor is null || through == last) { break; }
+            cursor = through + 1;
         }
-
         return fills;
     }
 
