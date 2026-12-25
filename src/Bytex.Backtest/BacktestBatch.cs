@@ -188,9 +188,19 @@ public sealed record BacktestBatch
     /// </summary>
     public IReadOnlyList<BacktestBatchRow> Rows(Currency currency)
     {
+        ArgumentNullException.ThrowIfNull(currency);
+        if (Runs is null)
+        {
+            throw new ArgumentException("Batch runs cannot be null.", nameof(Runs));
+        }
+
         List<BacktestBatchRow> rows = new(Runs.Count);
         foreach (BacktestBatchRun run in Runs)
         {
+            if (run is null)
+            {
+                throw new ArgumentException("Batch runs cannot contain null entries.", nameof(Runs));
+            }
             CurrencyStatistics? stats = run.Result?.Currencies.FirstOrDefault(c => c.Currency.Equals(currency));
             rows.Add(new BacktestBatchRow(
                 run.Index,
@@ -249,6 +259,7 @@ public sealed record BacktestBatch
     /// </summary>
     public IReadOnlyList<BacktestBatchRow> Best(Currency currency, Func<BacktestBatchRow, decimal> by)
     {
+        ArgumentNullException.ThrowIfNull(currency);
         ArgumentNullException.ThrowIfNull(by);
         return [.. Rows(currency).Where(r => r.Failure.Length == 0).OrderByDescending(by)];
     }
@@ -495,7 +506,12 @@ public static class BacktestBatchPlanner
             current = next;
         }
 
-        return current.ValueKind == JsonValueKind.String ? current.GetString() : current.ToString();
+        return current.ValueKind switch
+        {
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            JsonValueKind.String => current.GetString(),
+            _ => current.ToString(),
+        };
     }
 
     private static JsonNode Step(JsonNode current, string segment, string path, bool mayCreate)

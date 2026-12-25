@@ -601,6 +601,30 @@ public sealed class BacktestBatchTests : IDisposable
             rows.Single(r => r.Parameters == "tradeSize=4").TotalPnl);
     }
 
+    [Fact]
+    public void Get_text_returns_null_for_json_null_and_batch_tables_reject_null_currency_or_runs()
+    {
+        JsonElement payload = JsonSerializer.SerializeToElement(new { candleSeries = (string?)null });
+        Assert.Null(BacktestBatchPlanner.GetText(payload, "candleSeries"));
+
+        BacktestRunConfig run = Run();
+        StrategyDefinition withNullSeries = run.Strategies[0] with { Payload = payload };
+        BacktestBatchConfig overEth = OverInstruments(_eth.Id) with
+        {
+            Run = run with { Strategies = [withNullSeries] },
+            InstrumentPaths = [],
+        };
+        InvalidOperationException missing = Assert.Throws<InvalidOperationException>(() => BacktestBatchPlanner.Expand(overEth));
+        Assert.Contains("does not name a bar type", missing.Message, StringComparison.Ordinal);
+
+        BacktestBatch batch = new() { Runs = [new BacktestBatchRun { Index = 0, RunId = "r-0" }] };
+        Assert.Throws<ArgumentNullException>(() => batch.Rows(null!));
+        Assert.Throws<ArgumentNullException>(() => batch.Summary(null!));
+        Assert.Throws<ArgumentNullException>(() => batch.Best(null!, r => r.TotalPnl));
+        Assert.Throws<ArgumentException>(() => new BacktestBatch { Runs = null! }.Rows(Currencies.USDT));
+        Assert.Throws<ArgumentException>(() => new BacktestBatch { Runs = [null!] }.Rows(Currencies.USDT));
+    }
+
     private static string Fingerprint(BacktestBatch batch) => string.Join(
         " | ",
         batch.Runs.Select(r => $"{r.Index} {r.Instrument} {r.ParameterText} {r.Result?.TotalOrders} {r.Result?.Currencies.FirstOrDefault(c => c.Currency.Equals(Currencies.USDT))?.TotalPnl}"));
