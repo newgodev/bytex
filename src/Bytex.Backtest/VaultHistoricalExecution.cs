@@ -16,12 +16,20 @@ public sealed partial class BacktestNode
     /// vault://{pin} and the independently expected native revision. No other catalog is opened.
     /// </summary>
     public Task<VaultHistoricalReceipt> RunVaultHistoricalAsync(BacktestRunConfig run, VaultArchiveGrant grant,
-        CancellationToken ct = default) => RunVaultHistoricalCoreAsync([run], grant, ct);
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(grant);
+        ct.ThrowIfCancellationRequested();
+        return RunVaultHistoricalCoreAsync([run], grant, ct);
+    }
 
     /// <summary>All points share the same admission and either qualify together or return no result.</summary>
     public Task<VaultHistoricalReceipt> RunVaultHistoricalBatchAsync(BacktestBatchConfig batch, VaultArchiveGrant grant,
         CancellationToken ct = default)
     {
+        ArgumentNullException.ThrowIfNull(batch);
+        ArgumentNullException.ThrowIfNull(grant);
         ct.ThrowIfCancellationRequested();
         return RunVaultHistoricalCoreAsync(BacktestBatchPlanner.Expand(batch).Select(p => p.Run), grant, ct);
     }

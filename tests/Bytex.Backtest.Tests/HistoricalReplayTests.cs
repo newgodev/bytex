@@ -117,4 +117,21 @@ public sealed class HistoricalReplayTests : IDisposable
             await Assert.ThrowsAsync<InvalidOperationException>(() => new BacktestNode().RunHistoricalAsync(run with { Data = streams }));
         }
     }
+
+    [Fact]
+    public async Task Vault_historical_entry_points_validate_arguments_and_cancellation_before_opening_session()
+    {
+        BacktestNode node = new();
+        VaultArchiveGrant grant = new("https://127.0.0.1:1", new string('0', 64), "bearer", "pin",
+            new string('a', 64), new string('b', 64), "gen-1", DateTimeOffset.UtcNow.AddMinutes(5));
+        BacktestRunConfig run = new() { Venues = [], Data = [] };
+        BacktestBatchConfig invalidBatch = new() { Run = run, Sweeps = [new BacktestSweep { Path = "x", Values = [] }] };
+
+        await Assert.ThrowsAsync<ArgumentNullException>(() => node.RunVaultHistoricalAsync(null!, grant));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => node.RunVaultHistoricalAsync(run, null!));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => node.RunVaultHistoricalAsync(run, grant, new CancellationToken(true)));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => node.RunVaultHistoricalBatchAsync(null!, grant));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => node.RunVaultHistoricalBatchAsync(invalidBatch, null!));
+        await Assert.ThrowsAsync<OperationCanceledException>(() => node.RunVaultHistoricalBatchAsync(invalidBatch, grant, new CancellationToken(true)));
+    }
 }
