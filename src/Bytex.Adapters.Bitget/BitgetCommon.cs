@@ -1132,8 +1132,15 @@ public sealed class BitgetInstrumentProvider : InstrumentProviderBase
 
         // The venue spells a base currency in the case it is traded under - "rCVCO" - and the symbol in upper case, so
         // the currency code is taken as written and the symbol as written, and the two agree on every pair listed.
-        Currency quote = Currency.FromCode(item.Str("quoteCoin"), 8);
-        Currency baseCurrency = Currency.FromCode(item.Str("baseCoin"), 8);
+        string quoteCode = item.Str("quoteCoin");
+        string baseCode = item.Str("baseCoin");
+        if (string.IsNullOrWhiteSpace(quoteCode) || string.IsNullOrWhiteSpace(baseCode))
+        {
+            return null;
+        }
+
+        Currency quote = Currency.FromCode(quoteCode, 8);
+        Currency baseCurrency = Currency.FromCode(baseCode, 8);
         decimal minQty = item.Dec("minTradeAmount");
         decimal minNotional = quote.Code == BitgetVenue.UsdtQuote ? item.Dec("minTradeUSDT") : 0m;
         UnixNanos now = UnixNanos.FromDateTimeOffset(DateTimeOffset.UtcNow);
@@ -1200,15 +1207,23 @@ public sealed class BitgetInstrumentProvider : InstrumentProviderBase
             return null;
         }
 
-        Currency quote = Currency.FromCode(item.Str("quoteCoin"), 8);
-        Currency baseCurrency = Currency.FromCode(item.Str("baseCoin"), 8);
+        string quoteCode = item.Str("quoteCoin");
+        string baseCode = item.Str("baseCoin");
+        if (string.IsNullOrWhiteSpace(quoteCode) || string.IsNullOrWhiteSpace(baseCode))
+        {
+            return null;
+        }
+
+        Currency quote = Currency.FromCode(quoteCode, 8);
+        Currency baseCurrency = Currency.FromCode(baseCode, 8);
 
         // What the position is margined in, which the venue lists rather than states: every contract in both families
         // listed exactly one margin coin, and it is the family's own collateral.
-        Currency settlement = item.TryGetProperty("supportMarginCoins", out JsonElement coins)
+        string? marginCode = item.TryGetProperty("supportMarginCoins", out JsonElement coins)
             && coins.ValueKind == JsonValueKind.Array && coins.GetArrayLength() > 0
-            ? Currency.FromCode(coins[0].GetString() ?? quote.Code, 8)
-            : quote;
+            ? coins[0].GetString()
+            : null;
+        Currency settlement = !string.IsNullOrWhiteSpace(marginCode) ? Currency.FromCode(marginCode, 8) : quote;
 
         decimal maxLeverage = item.Dec("maxLever");
         decimal minQty = item.Dec("minTradeNum");

@@ -411,4 +411,33 @@ public sealed class BitgetInstrumentProviderTests
         await none.LoadAllAsync(CancellationToken.None, new Dictionary<string, string>(StringComparer.Ordinal) { ["quote"] = "EUR" });
         Assert.Empty(none.GetAll());
     }
+
+    [Fact]
+    public async Task Blank_currency_codes_are_skipped_without_failing_catalog_load()
+    {
+        Routes routes = new Routes()
+            .On("GET", SpotSymbolsPath, BitgetPayloads.Envelope("""
+                [{"symbol":"BAD1USDT","baseCoin":"","quoteCoin":"USDT","status":"online","pricePrecision":"2","quantityPrecision":"4","minTradeAmount":"0.001","makerFeeRate":"0.001","takerFeeRate":"0.001"},
+                 {"symbol":"BAD2","baseCoin":"BTC","quoteCoin":"","status":"online","pricePrecision":"2","quantityPrecision":"4","minTradeAmount":"0.001","makerFeeRate":"0.001","takerFeeRate":"0.001"},
+                 {"symbol":"BTCUSDT","baseCoin":"BTC","quoteCoin":"USDT","status":"online","pricePrecision":"2","quantityPrecision":"6","minTradeAmount":"0.0001","makerFeeRate":"0.001","takerFeeRate":"0.001"}]
+                """))
+            .On("GET", ContractsPath, BitgetPayloads.Envelope("""
+                [{"symbol":"BADUSDT","baseCoin":"","quoteCoin":"USDT","symbolStatus":"normal","symbolType":"perpetual","pricePlace":"1","priceEndStep":"1","volumePlace":"3","sizeMultiplier":"0.001","supportMarginCoins":["USDT"],"maxLever":"100","makerFeeRate":"0.0002","takerFeeRate":"0.0006"},
+                 {"symbol":"BTCUSDT","baseCoin":"BTC","quoteCoin":"USDT","symbolStatus":"normal","symbolType":"perpetual","pricePlace":"1","priceEndStep":"1","volumePlace":"3","sizeMultiplier":"0.001","supportMarginCoins":[""],"maxLever":"100","makerFeeRate":"0.0002","takerFeeRate":"0.0006"}]
+                """))
+            .On("GET", TiersPath, Tiers);
+
+        await using LoopbackServer server = new(routes.Handle);
+        using BitgetHttp spotHttp = Http(server, BitgetProductType.Spot);
+        BitgetInstrumentProvider spot = new(spotHttp, new InstrumentProviderConfig { LoadAll = true });
+        await spot.LoadAllAsync(CancellationToken.None);
+        Assert.Equal("bx-market:v2/BITGET/BTCUSDT", Assert.Single(spot.GetAll()).Id.ToString());
+
+        using BitgetHttp futHttp = Http(server, BitgetProductType.UsdtFutures);
+        BitgetInstrumentProvider futures = new(futHttp, new InstrumentProviderConfig { LoadAll = true });
+        await futures.LoadAllAsync(CancellationToken.None);
+        Instrument perp = Assert.Single(futures.GetAll());
+        Assert.Equal("bx-market:v2/BITGET/BTCUSDT-PERP", perp.Id.ToString());
+        Assert.Equal(Currencies.USDT, perp.SettlementCurrency);
+    }
 }
