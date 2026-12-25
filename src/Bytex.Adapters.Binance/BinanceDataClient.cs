@@ -612,6 +612,11 @@ public sealed class BinanceDataClient : DataClientBase
 
         if (request.Limit is <= 0 || (request.Start is { } lower && request.End is { } upper
             && CeilingMilliseconds(lower) > upper.ToMilliseconds())) { return []; }
+        if (_config.UseAggTrades && request.Start is { } aggStart)
+        {
+            return await FetchAggTradesRangeAsync(instrument, request, CeilingMilliseconds(aggStart), request.End?.ToMilliseconds(), ct).ConfigureAwait(false);
+        }
+
         // Recent trades do not accept time bounds. Read their full page before trimming.
         bool recentWindow = !_config.UseAggTrades && (request.Start.HasValue || request.End.HasValue);
         string path = _http.Prefix + (_config.UseAggTrades ? "/aggTrades" : "/trades");
@@ -620,17 +625,9 @@ public sealed class BinanceDataClient : DataClientBase
             ["symbol"] = BinanceVenue.ToRawSymbol(request.MarketKey),
             ["limit"] = Math.Min(BinanceVenue.TradePage, recentWindow ? BinanceVenue.TradePage : request.Limit ?? BinanceVenue.TradePage).ToString(CultureInfo.InvariantCulture),
         };
-        if (_config.UseAggTrades)
+        if (_config.UseAggTrades && request.End is { } e)
         {
-            if (request.Start is { } s)
-            {
-                query["startTime"] = CeilingMilliseconds(s).ToString(CultureInfo.InvariantCulture);
-            }
-
-            if (request.End is { } e)
-            {
-                query["endTime"] = e.ToMilliseconds().ToString(CultureInfo.InvariantCulture);
-            }
+            query["endTime"] = e.ToMilliseconds().ToString(CultureInfo.InvariantCulture);
         }
 
         using JsonDocument doc = await _http.GetPublicAsync(path, query, BinanceVenue.Weights.Trades, ct).ConfigureAwait(false);
@@ -647,6 +644,100 @@ public sealed class BinanceDataClient : DataClientBase
 
         if (request.Limit is not { } cap) { return trades; }
         return request.Start is null ? [.. trades.TakeLast(cap)] : [.. trades.Take(cap)];
+    }
+
+    private async Task<IReadOnlyList<IData>> FetchAggTradesRangeAsync(
+        Instrument instrument,
+        RequestTradeTicks request,
+        long startMs,
+        long? endMs,
+        CancellationToken ct)
+    {
+        const long oneHourMs = 3_600_000L;
+        string path = _http.Prefix + "/aggTrades";
+        string symbol = BinanceVenue.ToRawSymbol(request.MarketKey);
+        List<IData> trades = new();
+        HashSet<long> seen = [];
+        long cursorMs = startMs;
+        long? nextFromId = null;
+
+        while (true)
+        {
+            ct.ThrowIfCancellationRequested();
+            int remaining = request.Limit is { } cap ? cap - trades.Count : BinanceVenue.TradePage;
+            if (remaining <= 0) { break; }
+            int pageLimit = Math.Min(BinanceVenue.TradePage, remaining);
+
+            Dictionary<string, string> query = new()
+            {
+                ["symbol"] = symbol,
+                ["limit"] = pageLimit.ToString(CultureInfo.InvariantCulture),
+            };
+            long chunkEnd = endMs ?? long.MaxValue;
+            if (nextFromId is { } fid)
+            {
+                query["fromId"] = fid.ToString(CultureInfo.InvariantCulture);
+            }
+            else
+            {
+                if (endMs.HasValue && cursorMs > endMs.Value) { break; }
+                query["startTime"] = cursorMs.ToString(CultureInfo.InvariantCulture);
+                if (endMs.HasValue)
+                {
+                    chunkEnd = Math.Min(endMs.Value, cursorMs + oneHourMs - 1);
+                    query["endTime"] = chunkEnd.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+
+            using JsonDocument doc = await _http.GetPublicAsync(path, query, BinanceVenue.Weights.Trades, ct).ConfigureAwait(false);
+            int received = 0;
+            long lastId = -1;
+            bool pastEnd = false;
+            foreach (JsonElement t in doc.RootElement.EnumerateArray())
+            {
+                received++;
+                long aggId = t.Long("a");
+                lastId = Math.Max(lastId, aggId);
+                UnixNanos ts = t.Ms("T");
+                if (request.End.HasValue && ts > request.End.Value)
+                {
+                    pastEnd = true;
+                    continue;
+                }
+
+                if ((request.Start.HasValue && ts < request.Start.Value) || !seen.Add(aggId)) { continue; }
+                bool buyerIsMaker = t.Bool("m");
+                trades.Add(new TradeTick(
+                    instrument.Id,
+                    instrument.MakePrice(t.Dec("p")),
+                    instrument.MakeQuantity(t.Dec("q")),
+                    buyerIsMaker ? AggressorSide.Seller : AggressorSide.Buyer,
+                    new TradeId(aggId.ToString(CultureInfo.InvariantCulture)),
+                    ts,
+                    ts));
+            }
+
+            if (pastEnd || (request.Limit is { } wanted && trades.Count >= wanted))
+            {
+                break;
+            }
+
+            if (received == pageLimit && lastId >= 0)
+            {
+                if (nextFromId.HasValue && lastId < nextFromId.Value) { break; }
+                nextFromId = checked(lastId + 1);
+            }
+            else if (nextFromId is null && endMs.HasValue && chunkEnd < endMs.Value)
+            {
+                cursorMs = chunkEnd + 1;
+            }
+            else
+            {
+                break;
+            }
+        }
+
+        return request.Limit is { } finalCap ? [.. trades.Take(finalCap)] : trades;
     }
 }
 

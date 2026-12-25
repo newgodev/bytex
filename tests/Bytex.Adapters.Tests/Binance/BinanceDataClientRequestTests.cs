@@ -441,4 +441,89 @@ public sealed class BinanceDataClientRequestTests
         Assert.Equal(Enumerable.Range(499, 1000), response.Data.Cast<Bar>().Select(IndexOf));
         Assert.Single(rig.Server.RequestsTo("/api/v3/klines"));
     }
+
+    [Fact]
+    public async Task Aggregated_trades_slice_windows_wider_than_one_hour_and_page_past_one_thousand_trades()
+    {
+        const long hourMs = 3_600_000L;
+        long t0 = 1_700_000_000_000L;
+        // 1,002 trades in hour 1 (forcing a fromId follow-up page) plus 1 trade in hour 3 (forcing hour-window slicing).
+        List<(long Id, long TimeMs)> all = [];
+        for (int i = 0; i < 1002; i++)
+        {
+            all.Add((1000L + i, t0 + (i * 100L)));
+        }
+
+        all.Add((2500L, t0 + (2 * hourMs) + 5_000L));
+
+        Routes routes = new Routes()
+            .On("GET", "/api/v3/exchangeInfo", BinancePayloads.SpotExchangeInfo)
+            .On("GET", "/api/v3/aggTrades", r =>
+            {
+                int lim = Math.Min(1000, r.Query("limit") is { } l ? int.Parse(l, CultureInfo.InvariantCulture) : 500);
+                IEnumerable<(long Id, long TimeMs)> rows;
+                if (r.Query("fromId") is { } f)
+                {
+                    if (r.Query("startTime") is not null || r.Query("endTime") is not null)
+                    {
+                        return StubResponse.Error(400, """{"code":-1106,"msg":"Parameter 'startTime' sent when not required."}""");
+                    }
+
+                    long fromId = long.Parse(f, CultureInfo.InvariantCulture);
+                    rows = all.Where(x => x.Id >= fromId).Take(lim);
+                }
+                else
+                {
+                    long? start = r.Query("startTime") is { } s ? long.Parse(s, CultureInfo.InvariantCulture) : null;
+                    long? end = r.Query("endTime") is { } e ? long.Parse(e, CultureInfo.InvariantCulture) : null;
+                    if (start.HasValue && end.HasValue && end.Value - start.Value > hourMs)
+                    {
+                        return StubResponse.Error(400, """{"code":-1127,"msg":"More than 1 hours between startTime and endTime."}""");
+                    }
+
+                    rows = all.Where(x => (start is null || x.TimeMs >= start.Value) && (end is null || x.TimeMs <= end.Value)).Take(lim);
+                }
+
+                StringBuilder json = new("[");
+                foreach ((long id, long ts) in rows)
+                {
+                    if (json.Length > 1) { json.Append(','); }
+                    json.Append(CultureInfo.InvariantCulture, $$"""{"a":{{id}},"p":"25000.01","q":"0.10000","f":{{id}},"l":{{id}},"T":{{ts}},"m":false,"M":true}""");
+                }
+
+                return StubResponse.Json(json.Append(']').ToString());
+            });
+
+        await using LoopbackServer server = new(routes.Handle);
+        using TestTradingRuntime tradingRuntime = new();
+        BinanceDataClient client = new(new ClientId("BINANCE"), new BinanceDataClientConfig
+        {
+            BaseUrlHttp = server.HttpBase,
+            BaseUrlWs = server.WsBase,
+            UseAggTrades = true,
+        }, tradingRuntime.Services);
+        RecordingDataSink sink = new();
+        client.AttachSink(sink);
+
+        try
+        {
+            await client.Instruments.LoadAllAsync(CancellationToken.None);
+            MarketKey btc = MarketKey.Parse("bx-market:v2/BINANCE/BTCUSDT");
+            await client.RequestAsync(
+                Commands.RequestTrades(btc, UnixNanos.FromMilliseconds(t0), UnixNanos.FromMilliseconds(t0 + (2 * hourMs) + 60_000L), 1500),
+                CancellationToken.None).WaitAsync(Wait.Timeout);
+
+            DataResponse response = await sink.NextResponseAsync();
+            Assert.False(response.IsError, response.Error);
+            Assert.Equal(1003, response.Data.Count);
+            Assert.Equal(new TradeId("1000"), Assert.IsType<TradeTick>(response.Data[0]).TradeId);
+            Assert.Equal(new TradeId("2500"), Assert.IsType<TradeTick>(response.Data[^1]).TradeId);
+            Assert.True(server.RequestsTo("/api/v3/aggTrades").Count >= 2);
+            Assert.Contains(server.RequestsTo("/api/v3/aggTrades"), r => r.Query("fromId") == "2000");
+        }
+        finally
+        {
+            client.Dispose();
+        }
+    }
 }
