@@ -61,6 +61,12 @@ public static class DatabentoHistory
         // The vendor filters on inclusive opens and an exclusive end. The caller also
         // needs a bar that closes exactly at start or opens exactly at end.
         long interval = candleSeries.Spec.IntervalNanos;
+        long lastOpen = Math.Min((end ?? now).Value, now.Value);
+        if ((start is { } s && s.Value > lastOpen) || lastOpen < 0)
+        {
+            return [];
+        }
+
         UnixNanos until = end is { } to && to < now ? new(to.Value + 1) : now;
         List<Bar> bars = new();
 

@@ -350,4 +350,22 @@ public sealed class DatabentoDataClientTests
         Assert.Single(bars);
         Assert.Contains("start=1704067140000000001", Assert.Single(server.Requests).Body, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Reversed_future_or_pre_epoch_windows_return_empty_without_calling_databento()
+    {
+        await using LoopbackServer server = new(_ => StubResponse.Error(422, "invalid range"));
+        var series = new CandleSeries(_instrument, new SamplingRule(1, SamplingMethod.Minute, PriceType.Last));
+        UnixNanos t1 = new(1_704_067_260_000_000_000);
+        UnixNanos t2 = new(1_704_067_320_000_000_000);
+        UnixNanos future = UnixNanos.FromDateTimeOffset(DateTimeOffset.UtcNow.AddHours(1));
+
+        Assert.Empty(await DatabentoHistory.FetchBarsAsync(Future(), series, "ESZ4", "GLBX.MDP3",
+            start: t2, end: t1, apiKey: "fixture", baseUrl: server.HttpBase));
+        Assert.Empty(await DatabentoHistory.FetchBarsAsync(Future(), series, "ESZ4", "GLBX.MDP3",
+            start: future, end: null, apiKey: "fixture", baseUrl: server.HttpBase));
+        Assert.Empty(await DatabentoHistory.FetchBarsAsync(Future(), series, "ESZ4", "GLBX.MDP3",
+            start: null, end: new UnixNanos(-1_000_000_000), apiKey: "fixture", baseUrl: server.HttpBase));
+        Assert.Empty(server.Requests);
+    }
 }
