@@ -342,4 +342,19 @@ public sealed class GateInstrumentProviderTests
         Assert.Equal("BI-WEEKLY", btc.Info![GateFuturesVenue.CycleInfo]);
         Assert.Equal(default, btc.Activation);
     }
+
+    [Fact]
+    public async Task Spot_pairs_with_blank_currency_codes_are_skipped_without_failing_catalog_load()
+    {
+        await using LoopbackServer server = new();
+        GateInstrumentProvider provider = await SpotAsync(
+            new Routes().On("GET", "/api/v4/spot/currency_pairs", """
+                [{"id":"BAD1_USDT","base":"","quote":"USDT","trade_status":"tradable","precision":1,"amount_precision":6,"fee":"0.2"},
+                 {"id":"BAD2_","base":"BTC","quote":"","trade_status":"tradable","precision":1,"amount_precision":6,"fee":"0.2"},
+                 {"id":"BTC_USDT","base":"BTC","quote":"USDT","trade_status":"tradable","precision":1,"amount_precision":6,"fee":"0.2"}]
+                """),
+            server);
+
+        Assert.Equal("bx-market:v2/GATE/BTC_USDT", Assert.Single(provider.GetAll()).Id.ToString());
+    }
 }

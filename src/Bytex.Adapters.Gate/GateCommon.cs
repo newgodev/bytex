@@ -748,8 +748,15 @@ public sealed class GateInstrumentProvider : InstrumentProviderBase
 
         (byte pricePrecision, decimal tick) = VenuePrecision.FromDeclaredPlaces(item.Long("precision"));
         (byte sizePrecision, decimal step) = VenuePrecision.FromDeclaredPlaces(item.Long("amount_precision"));
-        Currency quote = Currency.FromCode(item.Str("quote"), 8);
-        Currency baseCurrency = Currency.FromCode(item.Str("base"), 8);
+        string quoteCode = item.Str("quote");
+        string baseCode = item.Str("base");
+        if (string.IsNullOrWhiteSpace(quoteCode) || string.IsNullOrWhiteSpace(baseCode))
+        {
+            return null;
+        }
+
+        Currency quote = Currency.FromCode(quoteCode, 8);
+        Currency baseCurrency = Currency.FromCode(baseCode, 8);
         decimal minBase = item.Dec("min_base_amount");
         decimal maxBase = item.Dec("max_base_amount");
         decimal minQuote = item.Dec("min_quote_amount");
