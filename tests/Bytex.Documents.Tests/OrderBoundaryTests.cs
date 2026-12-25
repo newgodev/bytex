@@ -131,4 +131,21 @@ public class OrderBoundaryTests
         Assert.Null(order.LastReason);
         Assert.False(order.PendingSubmitted || order.PendingFilled || order.PendingRejected);
     }
+
+    [Fact]
+    public void Percent_offset_does_not_overflow_on_large_reference_price()
+    {
+        using NodeHarness h = new();
+        INodeEvaluator node = h.Create("act.order", new
+        {
+            side = "buy",
+            orderType = "limit",
+            offset = new { unit = "percent", value = 50m },
+        });
+
+        h.Eval(node, 1, new() { ["trigger"] = true, ["price"] = 5e27m, ["quantity"] = 1m });
+
+        Order order = Assert.Single(h.Orders);
+        Assert.Equal(2.5e27m, order.Price!.Value.Value);
+    }
 }

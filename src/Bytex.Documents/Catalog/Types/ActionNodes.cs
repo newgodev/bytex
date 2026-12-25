@@ -348,7 +348,9 @@ internal static class ActionNodes
 
         decimal delta = offset.Str("unit", defaultUnit) switch
         {
-            "percent" => price * value / 100m,
+            "percent" => Math.Abs(value) > 1m && Math.Abs(price) > decimal.MaxValue / Math.Abs(value)
+                ? price / 100m * value
+                : price * value / 100m,
             "atr" => (atr ?? 0m) * value,
             "price" => value,
             _ => instrument.PriceIncrement.Value * value,
