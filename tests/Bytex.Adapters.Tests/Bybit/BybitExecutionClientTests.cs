@@ -591,4 +591,50 @@ public sealed class BybitExecutionClientTests
         Assert.Empty(rig.Server.Requests);
         Assert.Equal(AccountType.Cash, rig.Client.AccountType);
     }
+
+    [Fact]
+    public async Task Order_history_slices_windows_longer_than_seven_days_into_seven_day_requests()
+    {
+        await using BybitExecRig rig = new(BybitProductType.Linear);
+        const long dayMs = 24L * 60 * 60 * 1000;
+        const long sevenDaysMs = 7L * dayMs;
+        long startMs = 1_672_000_000_000L;
+        long endMs = startMs + (15L * dayMs);
+        int slice = 0;
+
+        rig.Routes.On("GET", "/v5/order/history", r =>
+        {
+            long s = long.Parse(r.Query("startTime")!, CultureInfo.InvariantCulture);
+            long e = long.Parse(r.Query("endTime")!, CultureInfo.InvariantCulture);
+            if (e - s >= sevenDaysMs)
+            {
+                return StubResponse.Json(BybitPayloads.Error(10001, "The difference between startTime and endTime cannot exceed 7 days"));
+            }
+
+            int n = Interlocked.Increment(ref slice);
+            string row = OrderRow(status: "Filled")
+                .Replace("1321052653536515584", $"ord-{n}", StringComparison.Ordinal)
+                .Replace("O-20231114-001", $"O-slice-{n}", StringComparison.Ordinal);
+            return StubResponse.Json(BybitPayloads.Envelope($$"""{"list":[{{row}}],"nextPageCursor":"","category":"linear"}"""));
+        });
+
+        IReadOnlyList<OrderStatusReport> reports = await rig.Client.GenerateOrderStatusReportsAsync(
+            rig.Instrument.Id,
+            UnixNanos.FromMilliseconds(startMs),
+            UnixNanos.FromMilliseconds(endMs),
+            openOnly: false,
+            CancellationToken.None).WaitAsync(Wait.Timeout);
+
+        IReadOnlyList<RecordedRequest> requests = rig.Server.RequestsTo("/v5/order/history");
+        Assert.Equal(3, requests.Count);
+        Assert.Equal(startMs.ToString(CultureInfo.InvariantCulture), requests[0].Query("startTime"));
+        Assert.Equal(endMs.ToString(CultureInfo.InvariantCulture), requests[^1].Query("endTime"));
+        Assert.All(requests, r =>
+        {
+            long s = long.Parse(r.Query("startTime")!, CultureInfo.InvariantCulture);
+            long e = long.Parse(r.Query("endTime")!, CultureInfo.InvariantCulture);
+            Assert.InRange(e - s, 0L, sevenDaysMs - 1);
+        });
+        Assert.Equal(["ord-1", "ord-2", "ord-3"], reports.Select(r => r.VenueOrderId.Value).ToArray());
+    }
 }

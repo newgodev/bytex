@@ -641,8 +641,13 @@ public sealed class BybitExecutionClient : ExecutionClientBase
 
     public override async Task<IReadOnlyList<OrderStatusReport>> GenerateOrderStatusReportsAsync(MarketKey? marketKey, UnixNanos? start, UnixNanos? end, bool openOnly, CancellationToken ct)
     {
+        if (!openOnly && start.HasValue && end.HasValue && start.Value > end.Value)
+        {
+            return [];
+        }
+
         List<OrderStatusReport> reports = new();
-        string path = openOnly ? "/v5/order/realtime" : "/v5/order/history";
+        HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (IReadOnlyDictionary<string, string> market in Markets(marketKey))
         {
             Dictionary<string, string> q = new(market, StringComparer.Ordinal)
@@ -654,16 +659,17 @@ public sealed class BybitExecutionClient : ExecutionClientBase
             if (openOnly)
             {
                 q["openOnly"] = "0";
+                await foreach (var o in RowsAsync("/v5/order/realtime", q, ct).ConfigureAwait(false))
+                {
+                    if (ParseOrder(o) is { } report && seen.Add(report.VenueOrderId.Value)) { reports.Add(report); }
+                }
             }
-
-            if (!openOnly)
+            else
             {
-                if (start is { } s) { q["startTime"] = s.ToMilliseconds().ToString(CultureInfo.InvariantCulture); }
-                if (end is { } e) { q["endTime"] = e.ToMilliseconds().ToString(CultureInfo.InvariantCulture); }
-            }
-            await foreach (var o in RowsAsync(path, q, ct).ConfigureAwait(false))
-            {
-                if (ParseOrder(o) is { } report) { reports.Add(report); }
+                await foreach (var o in WindowedRowsAsync("/v5/order/history", q, start, end, ct).ConfigureAwait(false))
+                {
+                    if (ParseOrder(o) is { } report && seen.Add(report.VenueOrderId.Value)) { reports.Add(report); }
+                }
             }
         }
 
@@ -777,7 +783,10 @@ public sealed class BybitExecutionClient : ExecutionClientBase
         }
     }
 
-    private async IAsyncEnumerable<JsonElement> ExecutionsAsync(Dictionary<string, string> query, UnixNanos? start, UnixNanos? end,
+    private IAsyncEnumerable<JsonElement> ExecutionsAsync(Dictionary<string, string> query, UnixNanos? start, UnixNanos? end, CancellationToken ct) =>
+        WindowedRowsAsync("/v5/execution/list", query, start, end, ct);
+
+    private async IAsyncEnumerable<JsonElement> WindowedRowsAsync(string path, Dictionary<string, string> query, UnixNanos? start, UnixNanos? end,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)
     {
         const long weekMs = 7L * 24 * 60 * 60 * 1000;
@@ -792,7 +801,7 @@ public sealed class BybitExecutionClient : ExecutionClientBase
                 query["startTime"] = from.ToString(CultureInfo.InvariantCulture);
             }
             if (start.HasValue || end.HasValue) { query["endTime"] = until.ToString(CultureInfo.InvariantCulture); }
-            await foreach (var row in RowsAsync("/v5/execution/list", query, ct).ConfigureAwait(false))
+            await foreach (var row in RowsAsync(path, query, ct).ConfigureAwait(false))
             {
                 yield return row;
             }
