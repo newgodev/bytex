@@ -296,7 +296,18 @@ public sealed class S3ObjectStore : IObjectStore, IDisposable
                 {
                     throw new InvalidDataException("A listed object requires one key and one nonnegative size.");
                 }
-                found.Add(new StoredObject(Relative(key), size));
+                string relative = Relative(key);
+                if (relative.Split('/').Any(segment => segment is "." or ".."))
+                {
+                    throw new InvalidDataException($"Listed object key contains dot segments: '{key}'.");
+                }
+                found.Add(new StoredObject(relative, size));
+            }
+
+            if (root.Elements(ns + "IsTruncated").Skip(1).Any()
+                || root.Elements(ns + "NextContinuationToken").Skip(1).Any())
+            {
+                throw new InvalidDataException("Bucket listing contains duplicate pagination elements.");
             }
 
             string? flag = root.Element(ns + "IsTruncated")?.Value;
@@ -477,8 +488,20 @@ public sealed class S3ObjectStore : IObjectStore, IDisposable
         return _prefix.Length == 0 ? relative : $"{_prefix}/{relative}";
     }
 
-    private string Relative(string key) =>
-        _prefix.Length > 0 && key.StartsWith(_prefix + "/", StringComparison.Ordinal) ? key[(_prefix.Length + 1)..] : key;
+    private string Relative(string key)
+    {
+        if (_prefix.Length == 0)
+        {
+            return key;
+        }
+
+        if (!key.StartsWith(_prefix + "/", StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"Listed object key '{key}' is outside store prefix '{_prefix}/'.");
+        }
+
+        return key[(_prefix.Length + 1)..];
+    }
 
     // The exact escaped path in the request, including the proxy prefix, is signed once.
     private string BucketPath() => _basePath + (_pathStyle ? SigV4.EncodePath($"/{_config.Bucket}") : "/");
