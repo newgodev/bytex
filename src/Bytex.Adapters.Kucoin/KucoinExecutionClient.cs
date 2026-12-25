@@ -827,9 +827,20 @@ public sealed class KucoinExecutionClient : ExecutionClientBase
             (false, true) => OrderType.Limit,
             _ => OrderType.Market,
         };
+        string orderId = o.Str("id");
+        if (string.IsNullOrWhiteSpace(orderId))
+        {
+            return null;
+        }
+
         if (size == 0m && filled > 0m && type == OrderType.Market && o.Has("active") && !o.Bool("active") && !o.Bool("cancelExist"))
         {
             size = filled;
+        }
+
+        if (size <= 0m || filled < 0m)
+        {
+            return null;
         }
 
         OrderStatus status = stopOrder ? o.Str("status") == "TRIGGERED" ? OrderStatus.Triggered : OrderStatus.Accepted

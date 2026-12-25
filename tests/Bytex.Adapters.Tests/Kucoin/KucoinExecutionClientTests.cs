@@ -871,4 +871,62 @@ public sealed class KucoinExecutionClientTests
         Assert.Equal(expected, report.ExpireTime?.Value);
         Assert.Equal(tif == "GTT" ? TimeInForce.Gtd : TimeInForce.Gtc, report.TimeInForce);
     }
+
+    [Fact]
+    public async Task Rest_order_reports_skip_rows_with_empty_id_or_non_positive_size_on_spot_and_futures()
+    {
+        await using Rig spot = await new Rig().ConnectAsync();
+        spot.Routes.On("GET", "/api/v1/hf/orders/active", KucoinPayloads.Envelope("""
+            [{"id":"","clientOid":"c-empty","symbol":"BTC-USDT","side":"buy","type":"limit","price":"50000","size":"0.5","dealSize":"0","active":true,"createdAt":1700000000100},
+             {"id":"s-zero","clientOid":"c-zero","symbol":"BTC-USDT","side":"buy","type":"limit","price":"50000","size":"0","dealSize":"0","active":true,"createdAt":1700000000200},
+             {"id":"s-ok","clientOid":"c-ok","symbol":"BTC-USDT","side":"buy","type":"limit","price":"50000","size":"0.5","dealSize":"0.1","active":true,"createdAt":1700000000300}]
+            """));
+        spot.Routes.On("GET", "/api/v1/stop-order", KucoinPayloads.Envelope("""{"items":[]}"""));
+
+        OrderStatusReport spotReport = Assert.Single(
+            await spot.Client.GenerateOrderStatusReportsAsync(spot.Instrument.Id, null, null, openOnly: true, CancellationToken.None));
+        Assert.Equal(("s-ok", 0.5m, 0.1m), (spotReport.VenueOrderId.Value, spotReport.Quantity.Value, spotReport.FilledQuantity.Value));
+
+        LoopbackServer? futServer = null;
+        Routes futRoutes = new Routes()
+            .On("GET", "/api/v1/contracts/active", KucoinPayloads.FuturesContracts)
+            .On("POST", "/api/v1/bullet-private", _ => StubResponse.Json(KucoinPayloads.Bullet(futServer!.WsBase, "fut-or-token")))
+            .On("GET", "/api/v1/account-overview", KucoinPayloads.Envelope("""{"accountEquity":100000.0,"availableBalance":99000.0,"currency":"USDT"}"""))
+            .On("GET", "/api/v1/orders", KucoinPayloads.Envelope("""
+                {"items":[
+                  {"id":"","clientOid":"f-empty","symbol":"XBTUSDTM","side":"buy","type":"limit","price":"84000","size":10,"dealSize":0,"isActive":true,"createdAt":1700000000100},
+                  {"id":"f-zero","clientOid":"f-zero","symbol":"XBTUSDTM","side":"buy","type":"limit","price":"84000","size":0,"dealSize":0,"isActive":true,"createdAt":1700000000200},
+                  {"id":"f-ok","clientOid":"f-ok","symbol":"XBTUSDTM","side":"buy","type":"limit","price":"84000","size":10,"dealSize":2,"isActive":true,"createdAt":1700000000300}
+                ]}
+                """))
+            .On("GET", "/api/v1/stopOrders", KucoinPayloads.Envelope("""{"items":[]}"""));
+        await using LoopbackServer server = futServer = new LoopbackServer(futRoutes.Handle);
+        using TestTradingRuntime runtime = new();
+        KucoinFuturesExecutionClient futures = new(new ClientId("KUCOIN"), new KucoinExecutionClientConfig
+        {
+            ProductType = KucoinProductType.Futures,
+            ApiKey = ApiKey,
+            ApiSecret = ApiSecret,
+            ApiPassphrase = Passphrase,
+            BaseUrlHttp = server.HttpBase,
+            InstrumentProvider = new Core.Adapters.InstrumentProviderConfig { LoadAll = true },
+        }, runtime.Services);
+        try
+        {
+            RecordingExecutionSink futSink = new();
+            futures.AttachSink(futSink);
+            await futures.ConnectAsync(CancellationToken.None).WaitAsync(Wait.Timeout);
+            WsSession futSession = await server.NextSessionAsync();
+            await futSession.SendTextAsync(KucoinPayloads.Welcome);
+
+            OrderStatusReport futReport = Assert.Single(await futures.GenerateOrderStatusReportsAsync(
+                MarketKey.Parse("bx-market:v2/KUCOIN/XBTUSDT-PERP"), null, null, openOnly: true, CancellationToken.None));
+            Assert.Equal(("f-ok", 0.01m, 0.002m), (futReport.VenueOrderId.Value, futReport.Quantity.Value, futReport.FilledQuantity.Value));
+        }
+        finally
+        {
+            await futures.DisconnectAsync(CancellationToken.None);
+            futures.Dispose();
+        }
+    }
 }

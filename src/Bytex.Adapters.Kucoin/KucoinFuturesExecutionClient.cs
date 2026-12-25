@@ -911,8 +911,16 @@ public sealed class KucoinFuturesExecutionClient : ExecutionClientBase
         bool limit = o.Str("type") == "limit";
         decimal price = o.Dec("price");
         decimal trigger = o.Dec("stopPrice");
-        Quantity size = KucoinFuturesVenue.ToQuantity(instrument, o.Dec("size"));
-        Quantity filled = KucoinFuturesVenue.ToQuantity(instrument, o.Dec("dealSize"));
+        string orderId = o.Str("id");
+        decimal rawSize = o.Dec("size");
+        decimal rawFilled = o.Dec("dealSize");
+        if (string.IsNullOrWhiteSpace(orderId) || rawSize <= 0m || rawFilled < 0m)
+        {
+            return null;
+        }
+
+        Quantity size = KucoinFuturesVenue.ToQuantity(instrument, rawSize);
+        Quantity filled = KucoinFuturesVenue.ToQuantity(instrument, rawFilled);
         decimal dealValue = o.Dec("dealValue");
 
         bool touched = (o.Str("side"), o.Str("stop")) is ("sell", "up") or ("buy", "down");
