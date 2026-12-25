@@ -1252,10 +1252,16 @@ internal static class ActionNodes
                 int levels = P.Int("levels", 4);
                 OrderSide side = Side(P.Str("side", "buy"));
                 NodeParams sizing = P.Obj("sizing");
-                Quantity? total = ctx.Dec("quantity") is { } q ? instrument.MakeQuantity(q)
+                Quantity? total = levels < 1
+                    ? null
+                    : ctx.Dec("quantity") is { } q ? instrument.MakeQuantity(q)
                     : ctx.IsConnected("quantity") ? null
                     : Sizing.Compute(Services, instrument, sizing, (from + to) / 2m, null, m => ctx.Emit("sizing", m), side);
-                if (total is null)
+                if (levels < 1)
+                {
+                    ctx.Emit("skip", $"trigger ignored: ladder levels ({levels}) must be at least 1");
+                }
+                else if (total is null)
                 {
                     ctx.Emit("skip", "trigger ignored: sizing produced no quantity");
                 }
