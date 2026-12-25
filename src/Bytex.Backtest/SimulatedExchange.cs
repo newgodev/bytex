@@ -759,13 +759,17 @@ public sealed partial class SimulatedExchange : IMatchingEngineHost
     /// </summary>
     public void ProcessDueCommands(UnixNanos now)
     {
-        // Charge obligations on the holdings carried into this instant, before orders change them.
-        RunModules(now);
         while (_inflight.TryPeek(out Action<UnixNanos>? action, out (long Due, long Seq) priority) && priority.Due <= now.Value)
         {
             _inflight.Dequeue();
-            action(new UnixNanos(priority.Due));
+            UnixNanos due = new(priority.Due);
+            // Advance modules to each command's actual execution timestamp before the command changes holdings.
+            RunModules(due);
+            action(due);
         }
+
+        // Charge obligations on the holdings carried into this instant, after earlier commands have settled.
+        RunModules(now);
     }
 
     /// <summary>

@@ -532,6 +532,34 @@ public sealed class SimulationModuleTests
         Assert.Single(venue.Charges);
     }
 
+    [Fact]
+    public void Commands_due_before_rollover_settle_before_later_module_charges_when_drained_together()
+    {
+        using SimHarness sim = SimHarness.Perp(new SimOptions
+        {
+            FeeModel = new FixedFeeModel(Money.Zero(Currencies.USDT)),
+            LatencyModel = LatencyModel.Uniform(TimeSpan.FromMinutes(10)),
+            Modules = [new RolloverInterestModule(_rollover, 0.0002m, 0.0002m)],
+            BypassRisk = true,
+        });
+        sim.Engine.Clock.SetTime(At(1, 21, 30));
+        sim.Exchange.InitializeAccount();
+        sim.Engine.TradingRuntime.Start();
+        sim.Exchange.ProcessQuoteTick(Scripted.Quote(sim.Instrument, (21 * 3_600_000) + 1_800_000, 50_000m, 50_000m));
+
+        // Submitted at 21:30 with 10m latency -> due at 21:40, twenty minutes before the 22:00 rollover.
+        sim.Strategy.Submit(sim.Strategy.Orders.Market(sim.Id, OrderSide.Buy, sim.Qty(1m)));
+        Assert.Equal(At(1, 21, 40), sim.Exchange.NextDueTime);
+
+        // Next market event arrives at 22:05 and drains the 21:40 entry before advancing modules past 22:00.
+        sim.Engine.Clock.SetTime(At(1, 22, 5));
+        sim.Exchange.ProcessQuoteTick(Scripted.Quote(sim.Instrument, (22 * 3_600_000) + 300_000, 50_000m, 50_000m));
+
+        ModuleCharge charge = Assert.Single(sim.Exchange.ModuleCharges);
+        Assert.Equal(new Money(-10m, Currencies.USDT), charge.Amount);
+        Assert.Equal(At(1, 22, 5), charge.EventTime);
+    }
+
     private static UnixNanos At(int day, int hour, int minute) =>
         UnixNanos.FromDateTimeOffset(new DateTimeOffset(2025, 1, day, hour, minute, 0, TimeSpan.Zero));
 
