@@ -692,4 +692,20 @@ public sealed class KucoinFuturesExecutionClientTests
 
         Assert.Equal(KucoinFuturesVenue.PrivateTopics.Order(StringComparer.Ordinal), topics.Order(StringComparer.Ordinal));
     }
+
+    [Fact]
+    public async Task Non_positive_position_entry_price_is_reported_as_null()
+    {
+        await using Rig rig = await new Rig().ConnectAsync();
+        rig.Routes.On("GET", "/api/v1/positions", KucoinPayloads.Envelope("""
+            [{"symbol":"XBTUSDTM","currentQty":10,"avgEntryPrice":0,"isOpen":true},
+             {"symbol":"DOGEUSDTM","currentQty":50,"avgEntryPrice":-1.5,"isOpen":true}]
+            """));
+
+        IReadOnlyList<PositionStatusReport> positions = await rig.Client
+            .GeneratePositionStatusReportsAsync(null, null, null, CancellationToken.None);
+
+        Assert.Equal(2, positions.Count);
+        Assert.All(positions, p => Assert.Null(p.AvgPxOpen));
+    }
 }

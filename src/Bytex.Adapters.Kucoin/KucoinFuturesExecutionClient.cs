@@ -834,6 +834,7 @@ public sealed class KucoinFuturesExecutionClient : ExecutionClientBase
                 continue;
             }
 
+            decimal avgEntry = p.Has("avgEntryPrice") ? p.Dec("avgEntryPrice") : 0m;
             reports.Add(new PositionStatusReport(
                 AccountId,
                 instrument.Id,
@@ -843,7 +844,7 @@ public sealed class KucoinFuturesExecutionClient : ExecutionClientBase
                 Clock.Timestamp,
                 Guid.NewGuid(),
                 null,
-                p.Has("avgEntryPrice") ? p.Dec("avgEntryPrice") : null));
+                avgEntry > 0m ? avgEntry : null));
         }
 
         return reports;
