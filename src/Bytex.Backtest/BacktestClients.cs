@@ -19,40 +19,48 @@ public sealed class BacktestExecutionClient : ExecutionClientBase
     private readonly SimulatedExchange _exchange;
 
     public BacktestExecutionClient(SimulatedExchange exchange, TradingRuntimeServices services)
-        : base(new ClientId(exchange.Venue.Value), exchange.Venue, exchange.AccountId, exchange.Config.AccountType, exchange.Config.BaseCurrency, exchange.Config.OmsType, services)
+        : base(new ClientId(Require(exchange).Venue.Value), exchange.Venue, exchange.AccountId, exchange.Config.AccountType, exchange.Config.BaseCurrency, exchange.Config.OmsType, services)
     {
         _exchange = exchange;
         _exchange.Register(this);
     }
 
+    private static SimulatedExchange Require(SimulatedExchange exchange) =>
+        exchange ?? throw new ArgumentNullException(nameof(exchange));
+
     public SimulatedExchange Exchange => _exchange;
 
     public override Task SubmitOrderAsync(SubmitOrder command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
         _exchange.Submit(command);
         return Task.CompletedTask;
     }
 
     public override Task SubmitOrderListAsync(SubmitOrderList command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
         _exchange.SubmitList(command);
         return Task.CompletedTask;
     }
 
     public override Task ModifyOrderAsync(ModifyOrder command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
         _exchange.Modify(command);
         return Task.CompletedTask;
     }
 
     public override Task CancelOrderAsync(CancelOrder command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
         _exchange.Cancel(command);
         return Task.CompletedTask;
     }
 
     public override Task CancelAllOrdersAsync(CancelAllOrders command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
         _exchange.CancelAll(command);
         return Task.CompletedTask;
     }
@@ -109,11 +117,14 @@ public sealed class BacktestDataClient : DataClientBase
     public BacktestDataClient(Venue venue, TradingRuntimeServices services, Func<RequestCommand, IReadOnlyList<IData>> history)
         : base(new ClientId(venue.Value), venue, services)
     {
+        ArgumentNullException.ThrowIfNull(history);
         _history = history;
     }
 
     public override Task RequestAsync(RequestCommand command, CancellationToken ct)
     {
+        ArgumentNullException.ThrowIfNull(command);
+        ct.ThrowIfCancellationRequested();
         IReadOnlyList<IData> data = _history(command);
         Type dataType = command switch
         {

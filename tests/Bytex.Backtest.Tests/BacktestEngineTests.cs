@@ -445,6 +445,28 @@ public sealed class BacktestEngineTests
         Assert.False(probe.Pending);
     }
 
+    [Fact]
+    public async Task Backtest_clients_reject_null_dependencies_commands_and_canceled_requests()
+    {
+        using BacktestEngine engine = new();
+        SimulatedExchange exchange = engine.AddVenue(new SimulatedVenueConfig { Venue = TestInstruments.Sim });
+
+        Assert.Throws<ArgumentNullException>(() => new BacktestExecutionClient(null!, engine.TradingRuntime.Services));
+        Assert.Throws<ArgumentNullException>(() => new BacktestDataClient(TestInstruments.Sim, engine.TradingRuntime.Services, null!));
+
+        BacktestExecutionClient exec = new(exchange, engine.TradingRuntime.Services);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => exec.SubmitOrderAsync(null!, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => exec.SubmitOrderListAsync(null!, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => exec.ModifyOrderAsync(null!, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => exec.CancelOrderAsync(null!, CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentNullException>(() => exec.CancelAllOrdersAsync(null!, CancellationToken.None));
+
+        BacktestDataClient data = new(TestInstruments.Sim, engine.TradingRuntime.Services, _ => []);
+        await Assert.ThrowsAsync<ArgumentNullException>(() => data.RequestAsync(null!, CancellationToken.None));
+        RequestQuoteTicks request = new(TestInstruments.Spot().Id, null, null, null, null, Guid.NewGuid(), UnixNanos.Zero);
+        await Assert.ThrowsAsync<OperationCanceledException>(() => data.RequestAsync(request, new CancellationToken(true)));
+    }
+
     private sealed class StartupHistory(CandleSeries bars) : Core.Trading.RuntimeModule(
         new Core.Trading.RuntimeModuleConfig { RuntimeModuleId = new RuntimeModuleId("StartupHistory-001") })
     {
