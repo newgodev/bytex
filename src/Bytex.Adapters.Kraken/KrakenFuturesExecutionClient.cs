@@ -819,12 +819,20 @@ public sealed class KrakenFuturesExecutionClient : ExecutionClientBase
             if (updated == default) { updated = at; }
             if (!openOnly && ((start is { } from && updated < from) || (end is { } to && updated > to))) { continue; }
 
-            decimal size = o.Dec("unfilledSize") + o.Dec("filledSize");
+            string orderId = o.Str("order_id");
+            decimal unfilled = o.Dec("unfilledSize");
+            decimal filled = o.Dec("filledSize");
+            decimal size = unfilled + filled;
+            if (string.IsNullOrWhiteSpace(orderId) || unfilled < 0m || filled < 0m || size <= 0m)
+            {
+                continue;
+            }
+
             reports.Add(new OrderStatusReport(
                 AccountId,
                 instrument.Id,
                 o.Str("cliOrdId") is { Length: > 0 } clientOid ? new ClientOrderId(clientOid) : null,
-                new VenueOrderId(o.Str("order_id")),
+                new VenueOrderId(orderId),
                 o.Str("side") == "buy" ? OrderSide.Buy : OrderSide.Sell,
                 o.Str("orderType") switch
                 {

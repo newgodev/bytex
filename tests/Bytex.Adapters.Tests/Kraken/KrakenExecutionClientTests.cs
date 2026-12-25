@@ -1141,4 +1141,34 @@ public sealed class KrakenExecutionClientTests
     {
         Assert.Equal(new Uri(expected), KrakenVenue.PrivateWsAddress(new KrakenExecutionClientConfig { BaseUrlWs = url }));
     }
+
+    [Fact]
+    public async Task Rest_order_reports_skip_rows_with_empty_id_or_non_positive_size_on_spot_and_futures()
+    {
+        await using SpotRig spot = await new SpotRig().ConnectAsync();
+        spot.Routes.On("POST", "/0/private/OpenOrders", KrakenPayloads.Envelope("""
+            {"open":{
+              "":{"status":"open","opentm":1790359841.1,"descr":{"pair":"XXBTZUSD","type":"buy","ordertype":"limit","price":"50000.0"},"vol":"0.5","vol_exec":"0","price":"50000.0"},
+              "O-ZERO":{"status":"open","opentm":1790359842.1,"descr":{"pair":"XXBTZUSD","type":"buy","ordertype":"limit","price":"50000.0"},"vol":"0","vol_exec":"0","price":"50000.0"},
+              "O-OK":{"status":"open","opentm":1790359843.1,"descr":{"pair":"XXBTZUSD","type":"buy","ordertype":"limit","price":"50000.0"},"vol":"0.5","vol_exec":"0.2","price":"50000.0"}
+            }}
+            """));
+
+        OrderStatusReport spotReport = Assert.Single(
+            await spot.Client.GenerateOrderStatusReportsAsync(_btc, null, null, openOnly: true, CancellationToken.None));
+        Assert.Equal(("O-OK", 0.5m, 0.2m), (spotReport.VenueOrderId.Value, spotReport.Quantity.Value, spotReport.FilledQuantity.Value));
+
+        await using FuturesRig futures = await new FuturesRig().ConnectAsync();
+        futures.Routes.On("GET", "/derivatives/api/v3/openorders", _ => StubResponse.Json("""
+            {"result":"success","openOrders":[
+              {"order_id":"","cliOrdId":"C-EMPTY","symbol":"PF_XBTUSD","side":"buy","orderType":"lmt","limitPrice":84000,"unfilledSize":0.001,"filledSize":0,"receivedTime":"2026-09-25T18:00:01.000Z","lastUpdateTime":"2026-09-25T18:00:01.000Z"},
+              {"order_id":"F-ZERO","cliOrdId":"C-ZERO","symbol":"PF_XBTUSD","side":"buy","orderType":"lmt","limitPrice":84000,"unfilledSize":0,"filledSize":0,"receivedTime":"2026-09-25T18:00:02.000Z","lastUpdateTime":"2026-09-25T18:00:02.000Z"},
+              {"order_id":"F-OK","cliOrdId":"C-OK","symbol":"PF_XBTUSD","side":"buy","orderType":"lmt","limitPrice":84000,"unfilledSize":0.0004,"filledSize":0.0006,"receivedTime":"2026-09-25T18:00:03.000Z","lastUpdateTime":"2026-09-25T18:00:03.000Z"}
+            ],"serverTime":"2026-09-25T18:00:04.000Z"}
+            """));
+
+        OrderStatusReport futReport = Assert.Single(
+            await futures.Client.GenerateOrderStatusReportsAsync(_perp, null, null, openOnly: true, CancellationToken.None));
+        Assert.Equal(("F-OK", 0.001m, 0.0006m), (futReport.VenueOrderId.Value, futReport.Quantity.Value, futReport.FilledQuantity.Value));
+    }
 }

@@ -912,7 +912,7 @@ public sealed class KrakenExecutionClient : ExecutionClientBase
 
     private OrderStatusReport? ParseOrder(string venueOrderId, JsonElement o)
     {
-        if (!o.TryGetProperty("descr", out JsonElement descr))
+        if (string.IsNullOrWhiteSpace(venueOrderId) || !o.TryGetProperty("descr", out JsonElement descr))
         {
             return null;
         }
@@ -924,6 +924,10 @@ public sealed class KrakenExecutionClient : ExecutionClientBase
 
         decimal volume = o.Dec("vol");
         decimal executed = o.Dec("vol_exec");
+        if (volume <= 0m || executed < 0m)
+        {
+            return null;
+        }
         UnixNanos opened = new((long)(o.Dec("opentm") * UnixNanos.NanosPerSecond));
         string kind = descr.Str("ordertype");
         bool trigger = kind is "stop-loss" or "stop-loss-limit" or "take-profit" or "take-profit-limit";
